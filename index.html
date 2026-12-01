@@ -168,9 +168,12 @@
     parts: [],
     rockets: [],
     flashes: [],
+    smoke: [],
     t: 0,
     last: 0,
     next: 0.55,
+    mainNext: 2.2,
+    holdFire: 0,
     newYear: false,
     sound: true
   };
@@ -382,6 +385,10 @@
       a: o.a == null ? 1 : o.a,
       flick: o.flick || 0,
       ph: Math.random() * TAU,
+      h: o.h | 0,
+      tk: o.tk || rand(0.82, 1.34),
+      split: o.split || 0,
+      didSplit: false,
       cs: 'hsl(' + (o.h | 0) + ',' + (o.s == null ? 100 : o.s) + '%,' + (o.l == null ? 66 : o.l) + '%)'
     });
   }
@@ -443,8 +450,21 @@
       }
 
       p.px = p.x; p.py = p.y;
+
+      if (p.split && !p.didSplit && p.life < p.max * 0.56) {
+        p.didSplit = true;
+        for (var sk = 0; sk < 3; sk++) {
+          addPart(p.x, p.y,
+            p.vx * 0.16 + rand(-58, 58),
+            p.vy * 0.16 + rand(-58, 58), {
+              h: p.h, life: rand(0.22, 0.45), g: 64, drag: 0.93,
+              size: rand(1, 1.8), l: 90, a: 0.9
+            });
+        }
+      }
+
       var kd = Math.pow(p.drag, dt * 60);
-      p.vx *= kd;
+      p.vx = p.vx * kd + Math.sin(p.ph + S.t * 1.6) * 7 * dt;
       p.vy = p.vy * kd + p.g * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
@@ -456,8 +476,8 @@
      ============================================================ */
   var HUES = [0, 10, 22, 36, 46, 55, 145, 168, 186, 200, 214, 228, 258, 275, 292, 315, 332];
   var TYPE_W = [
-    ['heart', 36], ['peony', 13], ['chrys', 11], ['star', 9], ['willow', 8],
-    ['crackle', 7], ['spiral', 5], ['ring', 4], ['double', 4], ['palm', 3]
+    ['heart', 58], ['peony', 9], ['chrys', 7], ['star', 7], ['willow', 6],
+    ['crackle', 5], ['spiral', 3], ['ring', 2], ['double', 2], ['palm', 1]
   ];
 
   function pickType() {
@@ -473,6 +493,118 @@
 
   function flash(x, y, hue, s) {
     S.flashes.push({ x: x, y: y, r: rand(58, 118) * s, h: hue, life: 1 });
+  }
+
+  var smokeSprite = null;
+  function buildSmoke() {
+    var c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 128;
+    var g2 = c.getContext('2d');
+    var rg = g2.createRadialGradient(64, 64, 0, 64, 64, 64);
+    rg.addColorStop(0, 'rgba(160,150,180,0.85)');
+    rg.addColorStop(0.45, 'rgba(110,105,135,0.3)');
+    rg.addColorStop(1, 'rgba(80,80,110,0)');
+    g2.fillStyle = rg;
+    g2.fillRect(0, 0, 128, 128);
+    smokeSprite = c;
+  }
+
+  function addSmoke(x, y, r, n) {
+    for (var i = 0; i < n; i++) {
+      S.smoke.push({
+        x: x + rand(-r * 0.5, r * 0.5),
+        y: y + rand(-r * 0.35, r * 0.35),
+        r: r * rand(0.45, 0.85),
+        life: rand(1.5, 2.6),
+        max: 2.6,
+        vs: rand(18, 42)
+      });
+    }
+  }
+
+  function updateSmoke(dt) {
+    for (var i = S.smoke.length - 1; i >= 0; i--) {
+      var sl = S.smoke[i];
+      sl.life -= dt;
+      if (sl.life <= 0) {
+        S.smoke[i] = S.smoke[S.smoke.length - 1];
+        S.smoke.pop();
+        continue;
+      }
+      sl.r += sl.vs * dt;
+      sl.y -= 6 * dt;
+    }
+  }
+
+  function explodeHeart(x, y, f, big, hue) {
+    var baseH = (hue == null || isNaN(hue)) ? (Math.random() < 0.7 ? rand(332, 358) : rand(0, 10)) : hue;
+    var outline = big ? 200 : 128;
+    var fill = big ? 52 : 44;
+    var i, t, hx, hy, k, hp, kk;
+
+    // 外轮廓：亮、粗、长寿命
+    for (i = 0; i < outline; i++) {
+      t = (i / outline) * TAU + rand(-0.007, 0.007);
+      hx = 16 * Math.pow(Math.sin(t), 3);
+      hy = 13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t);
+      if (hy < 0) hy *= 0.66;
+      k = big ? rand(0.96, 1.06) : rand(0.93, 1.03);
+      hp = baseH + rand(-9, 9);
+      if (Math.random() < 0.08) hp = rand(38, 52);
+      addPart(x, y, hx * f * k, -hy * f * k, {
+        h: hp, s: 100, l: rand(48, 82),
+        life: big ? rand(2.2, 2.8) : rand(1.5, 2.0),
+        g: big ? 20 : 44,
+        drag: big ? 0.9922 : 0.987,
+        size: big ? rand(1.8, 4.2) : rand(1.4, 2.8),
+        a: rand(0.62, 1),
+        split: Math.random() < (big ? 0.24 : 0.12) ? 1 : 0
+      });
+    }
+
+    // 细碎火星飞溅
+    var debris = big ? 44 : 24;
+    for (i = 0; i < debris; i++) {
+      var da = Math.random() * TAU;
+      var ds = rand(55, 200) * (big ? 1.35 : 1);
+      addPart(x, y, Math.cos(da) * ds, Math.sin(da) * ds, {
+        h: baseH + rand(-14, 14), s: 100, l: rand(58, 94),
+        life: rand(0.45, 1.05), g: 72, drag: 0.95,
+        size: rand(0.8, 1.7), a: rand(0.5, 0.95)
+      });
+    }
+
+    // 内部填充：柔光，让心形有体积
+    for (i = 0; i < fill; i++) {
+      t = Math.random() * TAU;
+      kk = rand(0.25, 0.9);
+      hx = 16 * Math.pow(Math.sin(t), 3) * kk;
+      hy = (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) * kk;
+      if (hy < 0) hy *= 0.66;
+      addPart(x, y, hx * f * 0.9, -hy * f * 0.9, {
+        h: baseH, s: 100, l: rand(56, 82),
+        life: big ? rand(1.6, 2.2) : rand(1.0, 1.6),
+        g: big ? 18 : 40, drag: 0.985,
+        size: big ? rand(1.4, 2.6) : rand(1.2, 2.0),
+        a: rand(0.4, 0.7)
+      });
+    }
+
+    // 爆心柔光
+    for (i = 0; i < (big ? 22 : 20); i++) {
+      var aa = Math.random() * TAU;
+      var sp2 = rand(18, big ? 92 : 60);
+      addPart(x, y, Math.cos(aa) * sp2, Math.sin(aa) * sp2, {
+        h: baseH, s: 100, l: 88,
+        life: rand(0.45, 0.9), g: 26, drag: 0.955,
+        size: rand(2, 3.6), a: 0.7
+      });
+    }
+
+    addSmoke(x, y, f * 0.85, big ? 5 : 3);
+    flash(x, y, baseH, big ? 1.8 : 1);
+    if (S.sound) boom(baseH);
   }
 
   function explode(x, y, type, hue) {
@@ -574,30 +706,8 @@
       }
 
       case 'heart': {
-        var n6 = 152;
-        var f = 23 * s;
-        var hb = Math.random() < 0.72 ? rand(332, 358) : rand(0, 10);
-        for (i = 0; i < n6; i++) {
-          var t2 = (i / n6) * TAU;
-          var hx = 16 * Math.pow(Math.sin(t2), 3);
-          var hy = 13 * Math.cos(t2) - 5 * Math.cos(2 * t2) - 2 * Math.cos(3 * t2) - Math.cos(4 * t2);
-          var k6 = rand(0.7, 1.0);
-          var hp = hb + rand(-7, 7);
-          if (Math.random() < 0.16) hp = rand(38, 52);
-          addPart(x, y, hx * f * k6, -hy * f * k6, {
-            h: hp, life: rand(1.45, 1.95),
-            g: 44, drag: 0.987, size: rand(1.5, 2.6), l: rand(66, 84)
-          });
-        }
-        for (i = 0; i < 26; i++) {
-          a = Math.random() * TAU;
-          sp = rand(18, 66) * s;
-          addPart(x, y, Math.cos(a) * sp, Math.sin(a) * sp, {
-            h: hb, life: rand(0.5, 0.9), g: 30, drag: 0.96,
-            size: rand(1.8, 3.2), l: 92, a: 0.8
-          });
-        }
-        break;
+        explodeHeart(x, y, 26 * s, false, null);
+        return;
       }
 
       case 'star': {
@@ -642,6 +752,7 @@
       }
     }
 
+    addSmoke(x, y, 70 * s, 4);
     flash(x, y, hue, s);
     if (S.sound) boom(hue);
   }
@@ -664,9 +775,32 @@
   }
 
   function randomFire() {
-    var x = W * 0.5 + rand(-W * 0.34, W * 0.34);
-    var y = horizon * rand(0.14, 0.62);
+    var x, y, tries = 0;
+    do {
+      x = W * 0.5 + rand(-W * 0.36, W * 0.36);
+      y = horizon * rand(0.12, 0.62);
+      tries++;
+    } while (tries < 8 && Math.abs(x - W * 0.5) < W * 0.32 && y > horizon * 0.14 && y < horizon * 0.58);
     launchTo(x, y);
+  }
+
+  /* 主旋律大爱心：固定发往画面中上区 */
+  function launchBigHeart() {
+    var tx = W * 0.5 + rand(-W * 0.04, W * 0.04);
+    var ty = horizon * rand(0.36, 0.44);
+    var x0 = W * 0.5 + rand(-W * 0.05, W * 0.05);
+    var y0 = horizon + 10;
+    var dist = Math.sqrt((tx - x0) * (tx - x0) + (ty - y0) * (ty - y0));
+
+    S.rockets.push({
+      x0: x0, y0: y0, x1: tx, y1: ty,
+      t: 0, dur: clamp(dist / 950, 0.5, 0.95),
+      x: x0, y: y0,
+      hue: Math.random() < 0.7 ? rand(332, 352) : rand(0, 8),
+      type: 'heart',
+      big: true
+    });
+    if (S.sound) whistle(0.7);
   }
 
   function updateRockets(dt) {
@@ -674,7 +808,12 @@
       var r = S.rockets[i];
       r.t += dt / r.dur;
       if (r.t >= 1) {
-        explode(r.x1, r.y1, r.type, r.hue);
+        if (r.big) {
+          explodeHeart(r.x1, r.y1, 30 * clamp(Math.min(W, H) / 760, 0.6, 2.0), true, r.hue);
+          S.holdFire = 1.7;
+        } else {
+          explode(r.x1, r.y1, r.type, r.hue);
+        }
         S.rockets.splice(i, 1);
         continue;
       }
@@ -699,17 +838,28 @@
      主动画更新
      ============================================================ */
   function update(dt) {
-    S.next -= dt;
-    if (S.next <= 0) {
-      randomFire();
-      if (Math.random() < 0.38) {
-        setTimeout(randomFire, rand(80, 260));
+    if (S.holdFire > 0) {
+      S.holdFire -= dt;
+    } else {
+      S.next -= dt;
+      if (S.next <= 0) {
+        randomFire();
+        if (Math.random() < 0.38) {
+          setTimeout(randomFire, rand(80, 260));
+        }
+        S.next = S.newYear ? rand(0.18, 0.5) : rand(0.42, 0.95);
       }
-      S.next = S.newYear ? rand(0.18, 0.5) : rand(0.42, 0.95);
+    }
+
+    S.mainNext -= dt;
+    if (S.mainNext <= 0) {
+      launchBigHeart();
+      S.mainNext = rand(3.0, 4.0);
     }
 
     updateRockets(dt);
     updateParts(dt);
+    updateSmoke(dt);
 
     for (var i = S.flashes.length - 1; i >= 0; i--) {
       var f = S.flashes[i];
@@ -827,6 +977,19 @@
       fw.fill();
     }
 
+    // 烟雾余晖（普通混合，压在下层）
+    if (S.smoke.length && smokeSprite) {
+      fw.globalCompositeOperation = 'source-over';
+      for (var smi = 0; smi < S.smoke.length; smi++) {
+        var sm = S.smoke[smi];
+        var sa = Math.pow(sm.life / sm.max, 1.3) * 0.17;
+        if (sa <= 0.005) continue;
+        fw.globalAlpha = sa;
+        fw.drawImage(smokeSprite, sm.x - sm.r, sm.y - sm.r, sm.r * 2, sm.r * 2);
+      }
+      fw.globalCompositeOperation = 'lighter';
+    }
+
     // 粒子
     var arr = S.parts;
     for (var p = 0; p < arr.length; p++) {
@@ -837,22 +1000,34 @@
       }
       if (al <= 0.015) continue;
 
-      var tx = pt.x - pt.vx * 0.042;
-      var ty = pt.y - pt.vy * 0.042;
-      var dx = pt.x - tx, dy = pt.y - ty;
+      var fx2 = pt.x - pt.vx * 0.06 * (pt.tk || 1);
+      var fy2 = pt.y - pt.vy * 0.06 * (pt.tk || 1);
+      var dx = pt.x - fx2, dy = pt.y - fy2;
       var len = Math.sqrt(dx * dx + dy * dy);
-      if (len > 26) {
-        tx = pt.x - dx / len * 26;
-        ty = pt.y - dy / len * 26;
+      if (len > 36) {
+        fx2 = pt.x - dx / len * 36;
+        fy2 = pt.y - dy / len * 36;
       }
+      var mx2 = pt.x - pt.vx * 0.024;
+      var my2 = pt.y - pt.vy * 0.024;
 
-      fw.globalAlpha = al > 1 ? 1 : al;
+      var a1 = al > 1 ? 1 : al;
       fw.strokeStyle = pt.cs;
+      fw.globalAlpha = a1;
       fw.lineWidth = pt.size;
       fw.beginPath();
-      fw.moveTo(tx, ty);
+      fw.moveTo(mx2, my2);
       fw.lineTo(pt.x, pt.y);
       fw.stroke();
+
+      if (pt.size > 1.3) {
+        fw.globalAlpha = a1 * 0.26;
+        fw.lineWidth = pt.size * 0.6;
+        fw.beginPath();
+        fw.moveTo(fx2, fy2);
+        fw.lineTo(mx2, my2);
+        fw.stroke();
+      }
     }
 
     fw.globalAlpha = 1;
@@ -1071,7 +1246,7 @@
   }
 
   function boom(hue) {
-    if (!actx || !noiseBuf) return;
+    if (!actx || !noiseBuf || actx.state !== 'running') return;
     var t = actx.currentTime;
 
     var src = actx.createBufferSource();
@@ -1092,7 +1267,7 @@
   }
 
   function whistle(dur) {
-    if (!actx) return;
+    if (!actx || actx.state !== 'running') return;
     var t = actx.currentTime;
     var o = actx.createOscillator();
     o.type = 'triangle';
@@ -1247,11 +1422,13 @@
     moonGrad.addColorStop(1, 'rgba(150,180,255,0)');
   }
   bootGrad();
+  buildSmoke();
   var _r = resize;
   resize = function () { _r(); bootGrad(); };
 
   // 开场几发
   setTimeout(function () { launchTo(W * 0.34, horizon * 0.42); }, 500);
+  setTimeout(launchBigHeart, 900);
   setTimeout(function () { launchTo(W * 0.66, horizon * 0.32); }, 1050);
   setTimeout(function () { launchTo(W * 0.5, horizon * 0.5); }, 1700);
 
