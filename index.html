@@ -86,7 +86,7 @@
   #hint{
     left:50%;transform:translateX(-50%);bottom:max(26px,4.4vh);
     font-size:clamp(10px,.95vw,12px);letter-spacing:.36em;text-indent:.36em;
-    color:rgba(255,255,255,.34);transition:opacity .8s ease;
+    color:rgba(255,255,255,.34);transition:opacity .8s ease;white-space:nowrap;
     animation:hintBreathe 3.4s ease-in-out infinite;
   }
   #hint.gone{opacity:0;animation:none}
@@ -137,8 +137,8 @@
 </div>
 
 <div class="hud corner" id="tag">跨 年 烟 花 · NEW YEAR FIREWORKS</div>
-<div class="hud" id="hint">轻 触 屏 幕 · 点 燃 夜 空</div>
-<button id="snd">声 音 · 关</button>
+<div class="hud" id="hint">轻 触 屏 幕 · 开 启 声 音 与 烟 花</div>
+<button id="snd" class="on">声 音 · 开</button>
 
 <script>
 (function () {
@@ -172,7 +172,7 @@
     last: 0,
     next: 0.55,
     newYear: false,
-    sound: false
+    sound: true
   };
 
   function rand(a, b) { return a + Math.random() * (b - a); }
@@ -455,7 +455,21 @@
      烟花类型
      ============================================================ */
   var HUES = [0, 10, 22, 36, 46, 55, 145, 168, 186, 200, 214, 228, 258, 275, 292, 315, 332];
-  var TYPES = ['peony', 'chrys', 'willow', 'ring', 'double', 'palm', 'heart', 'star', 'crackle', 'spiral'];
+  var TYPE_W = [
+    ['heart', 36], ['peony', 13], ['chrys', 11], ['star', 9], ['willow', 8],
+    ['crackle', 7], ['spiral', 5], ['ring', 4], ['double', 4], ['palm', 3]
+  ];
+
+  function pickType() {
+    var total = 0, i;
+    for (i = 0; i < TYPE_W.length; i++) total += TYPE_W[i][1];
+    var r = Math.random() * total;
+    for (i = 0; i < TYPE_W.length; i++) {
+      r -= TYPE_W[i][1];
+      if (r <= 0) return TYPE_W[i][0];
+    }
+    return 'heart';
+  }
 
   function flash(x, y, hue, s) {
     S.flashes.push({ x: x, y: y, r: rand(58, 118) * s, h: hue, life: 1 });
@@ -560,16 +574,27 @@
       }
 
       case 'heart': {
-        var n6 = 118;
+        var n6 = 152;
         var f = 23 * s;
+        var hb = Math.random() < 0.72 ? rand(332, 358) : rand(0, 10);
         for (i = 0; i < n6; i++) {
           var t2 = (i / n6) * TAU;
           var hx = 16 * Math.pow(Math.sin(t2), 3);
           var hy = 13 * Math.cos(t2) - 5 * Math.cos(2 * t2) - 2 * Math.cos(3 * t2) - Math.cos(4 * t2);
-          var k6 = rand(0.86, 1.0);
+          var k6 = rand(0.7, 1.0);
+          var hp = hb + rand(-7, 7);
+          if (Math.random() < 0.16) hp = rand(38, 52);
           addPart(x, y, hx * f * k6, -hy * f * k6, {
-            h: hue + rand(-10, 10), life: rand(1.35, 1.8),
-            g: 46, drag: 0.986, size: rand(1.5, 2.5), l: rand(66, 82)
+            h: hp, life: rand(1.45, 1.95),
+            g: 44, drag: 0.987, size: rand(1.5, 2.6), l: rand(66, 84)
+          });
+        }
+        for (i = 0; i < 26; i++) {
+          a = Math.random() * TAU;
+          sp = rand(18, 66) * s;
+          addPart(x, y, Math.cos(a) * sp, Math.sin(a) * sp, {
+            h: hb, life: rand(0.5, 0.9), g: 30, drag: 0.96,
+            size: rand(1.8, 3.2), l: 92, a: 0.8
           });
         }
         break;
@@ -633,7 +658,7 @@
       t: 0, dur: dur,
       x: x0, y: y0,
       hue: pick(HUES),
-      type: pick(TYPES)
+      type: pickType()
     });
     if (S.sound) whistle(dur);
   }
@@ -903,15 +928,52 @@
   }
 
   /* ============================================================
-     音效（WebAudio 合成，默认关闭）
+     声音：抒情的钢琴 BGM（WebAudio 实时合成）+ 烟花音效
      ============================================================ */
   var actx = null, noiseBuf = null;
+  var masterGain = null, bgmBus = null;
+  var BGM = { on: false, next: 0, idx: 0, timer: null };
+
+  // 和弦进行：Am7 - Fmaj7 - Cmaj7 - G，慢速抒情
+  var CHORDS = [
+    { root: 45, notes: [57, 60, 64, 67] },
+    { root: 41, notes: [53, 57, 60, 64] },
+    { root: 48, notes: [48, 52, 55, 59] },
+    { root: 43, notes: [43, 55, 59, 62] }
+  ];
+  var CHORD_DUR = 3.4;
 
   function audioReady() {
     if (!actx) {
       var AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return false;
       actx = new AC();
+
+      masterGain = actx.createGain();
+      masterGain.gain.value = 0;
+      masterGain.connect(actx.destination);
+
+      bgmBus = actx.createGain();
+      bgmBus.gain.value = 0.8;
+
+      var lp = actx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2600;
+      bgmBus.connect(lp);
+      lp.connect(masterGain);
+
+      var dly = actx.createDelay(1.0);
+      dly.delayTime.value = 0.36;
+      var fb = actx.createGain();
+      fb.gain.value = 0.28;
+      var wet = actx.createGain();
+      wet.gain.value = 0.28;
+      lp.connect(dly);
+      dly.connect(fb);
+      fb.connect(dly);
+      dly.connect(wet);
+      wet.connect(masterGain);
+
       var dur = 1.2;
       var len = Math.floor(actx.sampleRate * dur);
       noiseBuf = actx.createBuffer(1, len, actx.sampleRate);
@@ -920,6 +982,92 @@
     }
     if (actx.state === 'suspended') actx.resume();
     return true;
+  }
+
+  function playTone(midi, t, dur, vol, detune) {
+    var f = 440 * Math.pow(2, (midi - 69) / 12);
+    var parts = [[1, 1], [2, 0.26], [3, 0.1]];
+    for (var k = 0; k < parts.length; k++) {
+      var o = actx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f * parts[k][0];
+      if (detune) o.detune.value = detune * parts[k][0];
+      var g = actx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * parts[k][1]), t + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g);
+      g.connect(bgmBus);
+      o.start(t);
+      o.stop(t + dur + 0.05);
+    }
+  }
+
+  function padTone(midi, t, dur, vol) {
+    var f = 440 * Math.pow(2, (midi - 69) / 12);
+    var o = actx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.value = f;
+    var g = actx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + 0.9);
+    g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    o.connect(g);
+    g.connect(bgmBus);
+    o.start(t);
+    o.stop(t + dur + 0.1);
+  }
+
+  function playChord(ch, t) {
+    playTone(ch.root, t, CHORD_DUR * 1.15, 0.05, 0);
+    padTone(ch.root + 12, t, CHORD_DUR * 1.05, 0.026);
+    for (var i = 0; i < ch.notes.length; i++) {
+      var vol = i === 0 ? 0.062 : 0.048;
+      playTone(ch.notes[i], t + i * 0.42, CHORD_DUR * 0.92, vol, (Math.random() - 0.5) * 4);
+    }
+  }
+
+  function bgmTick() {
+    if (!BGM.on || !actx) return;
+    var now = actx.currentTime;
+    var guard = 0;
+    while (BGM.next < now + 1.2 && guard < 8) {
+      playChord(CHORDS[BGM.idx], BGM.next);
+      BGM.next += CHORD_DUR;
+      BGM.idx = (BGM.idx + 1) % CHORDS.length;
+      guard++;
+    }
+  }
+
+  function startBgm() {
+    if (!actx || BGM.on) return;
+    BGM.on = true;
+    BGM.next = actx.currentTime + 0.2;
+    bgmTick();
+    if (!BGM.timer) BGM.timer = setInterval(bgmTick, 250);
+  }
+
+  function stopBgm() {
+    BGM.on = false;
+    if (BGM.timer) {
+      clearInterval(BGM.timer);
+      BGM.timer = null;
+    }
+  }
+
+  function setSound(on) {
+    S.sound = on;
+    if (!audioReady()) return;
+    var t = actx.currentTime;
+    masterGain.gain.cancelScheduledValues(t);
+    masterGain.gain.setValueAtTime(masterGain.gain.value, t);
+    if (on) {
+      masterGain.gain.linearRampToValueAtTime(1, t + 0.9);
+      startBgm();
+    } else {
+      masterGain.gain.linearRampToValueAtTime(0, t + 0.5);
+      stopBgm();
+    }
   }
 
   function boom(hue) {
@@ -934,11 +1082,11 @@
     lp.frequency.exponentialRampToValueAtTime(150, t + 0.75);
     var g = actx.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.32, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.2, t + 0.012);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.85);
     src.connect(lp);
     lp.connect(g);
-    g.connect(actx.destination);
+    g.connect(masterGain);
     src.start(t);
     src.stop(t + 0.9);
   }
@@ -952,10 +1100,10 @@
     o.frequency.exponentialRampToValueAtTime(1500, t + dur * 0.9);
     var g = actx.createGain();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.045, t + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.03, t + 0.05);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g);
-    g.connect(actx.destination);
+    g.connect(masterGain);
     o.start(t);
     o.stop(t + dur + 0.05);
   }
@@ -968,9 +1116,17 @@
     if (hintEl && !hintEl.classList.contains('gone')) hintEl.classList.add('gone');
   }
 
+  var audioUnlocked = false;
+  function unlockAudio() {
+    if (audioUnlocked) return;
+    if (!audioReady()) return;
+    audioUnlocked = true;
+    if (S.sound) setSound(true);
+  }
+
   window.addEventListener('pointerdown', function (e) {
     if (e.target && e.target.id === 'snd') return;
-    audioReady();
+    unlockAudio();
     var x = clamp(e.clientX, W * 0.06, W * 0.94);
     var y = clamp(e.clientY, H * 0.08, horizon - 70);
     launchTo(x, y);
@@ -980,21 +1136,17 @@
   var sndBtn = document.getElementById('snd');
   sndBtn.addEventListener('click', function (e) {
     e.stopPropagation();
-    if (!S.sound) {
-      if (!audioReady()) return;
-      S.sound = true;
-      sndBtn.classList.add('on');
-      sndBtn.textContent = '声 音 · 开';
-    } else {
-      S.sound = false;
-      sndBtn.classList.remove('on');
-      sndBtn.textContent = '声 音 · 关';
-    }
+    if (!audioReady()) return;
+    audioUnlocked = true;
+    setSound(!S.sound);
+    sndBtn.classList.toggle('on', S.sound);
+    sndBtn.textContent = S.sound ? '声 音 · 开' : '声 音 · 关';
   });
 
   window.addEventListener('keydown', function (e) {
     if (e.code === 'Space') {
       e.preventDefault();
+      unlockAudio();
       randomFire();
     }
   });
@@ -1074,6 +1226,17 @@
   resize();
   tick();
   setInterval(tick, 250);
+
+  // 声音默认开启：浏览器允许就立即响起，否则等首次触摸
+  setTimeout(function () {
+    if (!S.sound) return;
+    if (!audioReady()) return;
+    if (actx.state === 'running') {
+      masterGain.gain.setValueAtTime(1, actx.currentTime);
+      startBgm();
+      audioUnlocked = true;
+    }
+  }, 400);
 
   function bootGrad() {
     moonGrad = sky.createRadialGradient(0, 0, 0, 0, 0, 1);
